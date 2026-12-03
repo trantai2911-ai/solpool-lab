@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SolPool Lab — Solana LP Position Planner & Fee-vs-IL Simulator</title>
+  <meta name="description" content="Backtest concentrated (Orca Whirlpool, Raydium CLMM, Meteora DLMM) vs full-range Solana LP positions on real CoinGecko Onchain OHLCV and Solana RPC program verification." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark">SP</div>
+      <div>
+        <h1>SolPool Lab</h1>
+        <p class="subtitle">Solana LP Position Planner &amp; Fee-vs-IL Simulator · Built with CoinGecko Onchain + Solana RPC</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <div class="api-box">
+        <input type="password" id="cgKeyInput" placeholder="Optional CoinGecko Analyst/Pro API Key (session only)" autocomplete="off" />
+        <button id="saveKeyBtn" class="btn btn-ghost" type="button">Apply Key</button>
+      </div>
+      <span id="dataSourceBadge" class="badge badge-info">CoinGecko Onchain Public</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Token & Pool Search -->
+    <section class="panel search-panel">
+      <div class="panel-row">
+        <div class="presets">
+          <span class="label">Solana Presets:</span>
+          <button class="chip active" data-mint="So11111111111111111111111111111111111111112">SOL</button>
+          <button class="chip" data-mint="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">JUP</button>
+          <button class="chip" data-mint="4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R">RAY</button>
+          <button class="chip" data-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK</button>
+          <button class="chip" data-mint="EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm">WIF</button>
+        </div>
+        <form id="lookupForm" class="lookup-form">
+          <input id="addressInput" type="text" value="So11111111111111111111111111111111111111112" placeholder="Paste Solana token mint OR Raydium/Orca/Meteora pool address" />
+          <select id="lookupType">
+            <option value="mint" selected>Token Mint (Compare DEX Pools)</option>
+            <option value="pool">Direct Pool Address</option>
+          </select>
+          <button class="btn btn-primary" type="submit" id="fetchPoolsBtn">Load Pools</button>
+        </form>
+      </div>
+      <div id="statusBar" class="status-bar">Ready. Loading SOL Solana pools...</div>
+    </section>
+
+    <!-- Cross-DEX Pool Comparison Table -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>1. Cross-DEX Pool Hygiene &amp; Comparison (Raydium · Orca · Meteora)</h2>
+          <p class="muted">Every pool is checked against <code>mainnet-beta.solana.com</code> <code>getAccountInfo</code> and screened for inflated TVL or thin-liquidity traps.</p>
+        </div>
+        <span id="poolCountBadge" class="badge badge-neutral">0 pools</span>
+      </div>
+      <div class="table-wrap">
+        <table id="poolsTable">
+          <thead>
+            <tr>
+              <th>Pool</th>
+              <th>DEX &amp; On-Chain Program</th>
+              <th class="num">TVL (USD)</th>
+              <th class="num">24h Volume</th>
+              <th class="num">Vol / TVL</th>
+              <th class="num">Fee Tier</th>
+              <th>Hygiene Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="poolsBody">
+            <tr><td colspan="8" class="empty-cell">Loading Solana pools...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Position Planner & Simulation Grid -->
+    <section class="sim-grid">
+      <!-- Left: Position Controls -->
+      <aside class="panel controls-panel">
+        <div class="panel-head-tight">
+          <h2>2. Position Parameters</h2>
+          <span id="selectedPoolTag" class="badge badge-ok">SOL / USDC</span>
+        </div>
+
+        <div class="control-group">
+          <label for="capitalInput">Deposit Capital (USD)</label>
+          <input id="capitalInput" type="number" min="10" step="50" value="1000" />
+        </div>
+
+        <div class="control-group">
+          <label>LP Architecture Mode</label>
+          <div class="segmented" id="modeToggle">
+            <button type="button" class="seg-btn active" data-mode="clmm">Concentrated (CLMM)</button>
+            <button type="button" class="seg-btn" data-mode="v2">Full-Range (v2 CPMM)</button>
+          </div>
+        </div>
+
+        <div class="control-group" id="rangePresetGroup">
+          <label>Symmetric Range Around Entry (<span id="rangeLabel">±15%</span>)</label>
+          <div class="range-chips">
+            <button type="button" class="rchip" data-pct="5">±5%</button>
+            <button type="button" class="rchip" data-pct="10">±10%</button>
+            <button type="button" class="rchip active" data-pct="15">±15%</button>
+            <button type="button" class="rchip" data-pct="25">±25%</button>
+            <button type="button" class="rchip" data-pct="50">±50%</button>
+          </div>
+          <div class="bounds-inputs">
+            <div>
+              <span class="mini-label">Lower Bound ($P_a$)</span>
+              <input id="pLowerInput" type="number" step="any" />
+            </div>
+            <div>
+              <span class="mini-label">Upper Bound ($P_b$)</span>
+              <input id="pUpperInput" type="number" step="any" />
+            </div>
+          </div>
+        </div>
+
+        <div class="bounds-inputs">
+          <div class="control-group">
+            <label for="feeInput">Pool Fee Tier (%)</label>
+            <input id="feeInput" type="number" step="0.01" min="0.01" max="5" value="0.04" />
+          </div>
+          <div class="control-group">
+            <label for="lookbackSelect">Historical Window</label>
+            <select id="lookbackSelect">
+              <option value="day:14">14 Days (Daily)</option>
+              <option value="day:30" selected>30 Days (Daily)</option>
+              <option value="day:60">60 Days (Daily)</option>
+              <option value="hour:72">72 Hours (Hourly)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="control-actions">
+          <button id="runSimBtn" type="button" class="btn btn-primary btn-full">Recalculate Backtest</button>
+          <div class="export-row">
+            <button id="exportJsonBtn" type="button" class="btn btn-ghost">Export JSON</button>
+            <button id="exportCsvBtn" type="button" class="btn btn-ghost">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="cli-box">
+          <div class="cli-head">
+            <span>Reproducible Node CLI</span>
+            <button id="copyCliBtn" type="button" class="btn-link">Copy</button>
+          </div>
+          <code id="cliCommand">node cli/solpool.mjs --pool Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE --capital 1000 --range 15 --days 30</code>
+        </div>
+      </aside>
+
+      <!-- Right: Results, KPIs & SVG Charts -->
+      <div class="results-col">
+        <div id="poolWarningBanner" class="warning-banner hidden"></div>
+
+        <!-- KPI Summary Grid -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Net Return (Conservative Fees)</span>
+            <strong id="kpiNetCons" class="kpi-val">—</strong>
+            <span id="kpiAlphaCons" class="kpi-sub">vs HODL: —</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Net Return (Active Density)</span>
+            <strong id="kpiNetActive" class="kpi-val">—</strong>
+            <span id="kpiAlphaActive" class="kpi-sub">vs HODL: —</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Impermanent Loss (Ex-Fees)</span>
+            <strong id="kpiIl" class="kpi-val">—</strong>
+            <span id="kpiHodlEnd" class="kpi-sub">HODL End: —</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Est. Fee Yield &amp; APR</span>
+            <strong id="kpiFees" class="kpi-val">—</strong>
+            <span id="kpiApr" class="kpi-sub">Break-even: —</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Time In Range / Efficiency</span>
+            <strong id="kpiInRange" class="kpi-val">—</strong>
+            <span id="kpiEff" class="kpi-sub">Max Drawdown: —</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Initial Deposit Split</span>
+            <strong id="kpiSplit" class="kpi-val">—</strong>
+            <span id="kpiPriceMove" class="kpi-sub">Entry -> End: —</span>
+          </div>
+        </div>
+
+        <!-- Chart 1: Price + CLMM Active Band -->
+        <section class="panel chart-panel">
+          <div class="panel-head-tight">
+            <h3>Spot Price Trajectory vs Active LP Bounds</h3>
+            <span class="legend">
+              <i class="dot dot-price"></i>Close Price
+              <i class="dot dot-band"></i>Active Range [$P_a$, $P_b$]
+            </span>
+          </div>
+          <div id="priceChartWrap" class="svg-wrap"></div>
+        </section>
+
+        <!-- Chart 2: Equity Curve HODL vs LP Net -->
+        <section class="panel chart-panel">
+          <div class="panel-head-tight">
+            <h3>Portfolio Equity Curve: HODL vs LP Net (USD)</h3>
+            <span class="legend">
+              <i class="dot dot-hodl"></i>HODL
+              <i class="dot dot-cons"></i>LP Net (Conserv.)
+              <i class="dot dot-active"></i>LP Net (Active)
+            </span>
+          </div>
+          <div id="equityChartWrap" class="svg-wrap"></div>
+        </section>
+
+        <!-- Transparent Assumptions & Exact Equations -->
+        <section class="panel">
+          <h3>Methodology, Equations &amp; Visible Assumptions</h3>
+          <div class="math-formulas">
+            <div><strong>CLMM Liquidity:</strong> <code>L = V₀ / (2√P₀ − P₀/√P_b − √P_a)</code> when <code>P_a &lt; P₀ &lt; P_b</code></div>
+            <div><strong>Piecewise Position Value:</strong> <code>V(P) = L(1/√P_a − 1/√P_b)·P</code> (below), <code>L(2√P − P/√P_b − √P_a)</code> (in-range), <code>L(√P_b − √P_a)</code> (above)</div>
+            <div><strong>Impermanent Loss:</strong> <code>IL(P) = LP_ex_fees(P) − (x₀·P + y₀) ≤ 0</code> across all spot prices</div>
+          </div>
+          <ul id="assumptionsList" class="assumptions-list"></ul>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>SolPool Lab (MIT) · Analytics &amp; risk tool only — not financial advice. Always verify live pool ticks &amp; token risks before depositing.</span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

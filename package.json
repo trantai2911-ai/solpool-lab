@@ -1,0 +1,17 @@
+{
+  "name": "solpool-lab",
+  "version": "1.0.0",
+  "description": "Solana LP Position Planner & Fee-vs-IL Simulator across Raydium, Orca, and Meteora using CoinGecko Onchain API and Solana RPC.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "solpool": "./cli/solpool.mjs"
+  },
+  "scripts": {
+    "test": "node test/test-solpool.mjs",
+    "cli": "node cli/solpool.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
